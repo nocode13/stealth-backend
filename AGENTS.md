@@ -28,8 +28,16 @@ MinIO-консоль `:9001` (`stealth`/`stealth123`, бакет `catalog` со�
 дефолты — в Joi-схеме. Сид создаёт супер-админа `admin@stealth.local` / `+998900000001`
 (пароль из `SEED_ADMIN_PASSWORD`, дефолт `password123`) и справочники — страны и категории
 товаров (`PRODUCT_CATEGORIES`, пока только `houseplants`), идемпотентно по `code` с
-`update: {}`. Демо-данных нет намеренно, чтобы сид можно было гонять на проде. Всё остальное
+`update: {}`. Демо-данных в нём нет намеренно, чтобы сид можно было гонять на проде. Всё остальное
 заводится через админку.
+
+Для ручных проверок есть **`pnpm db:seed:dev`** (`prisma/seed-dev.ts`): демо-витрина — все
+четыре категории товаров, роды, 4 страны, 2 демо-продавца, ~20 позиций с вариантами, остатки
+0/1/много, `DRAFT`/`ARCHIVED`, акция, `freeDelivery`, новинки. Цена — через `resolvePrice`, slug —
+`buildListingSlug`, фото — ключи картинок, уже лежащих в бакете; в конце `INCR sf:ver`.
+⚠️ Отказывается работать с нелокальной `DATABASE_URL`; повторный запуск — no-op (маркер —
+юзер `greenhouse@seed.egen.local`). Чтобы фото открывались с телефона в той же Wi‑Fi,
+`S3_PUBLIC_URL` должен смотреть на IP мака, а не на `localhost`.
 
 | Скрипт | Действие |
 |--------|----------|
@@ -37,6 +45,7 @@ MinIO-консоль `:9001` (`stealth`/`stealth123`, бакет `catalog` со�
 | `start:railway` | `prisma migrate deploy && node dist/main` (на Railway не используется — см. «Деплой») |
 | `db:up` / `db:down` / `db:studio` | docker-инфраструктура / Prisma Studio |
 | `db:migrate` / `db:deploy` / `db:seed` | миграция в dev / на проде / сид |
+| `db:seed:dev` | демо-витрина, только локальная БД |
 | `prisma:generate` | перегенерировать клиент после правки схемы |
 | `lint` / `format` | eslint --fix (`eslint.config.mjs`) / prettier |
 | `test`, `test:watch`, `test:cov`, `test:e2e` | jest — см. «Проверка изменений»: тестов нет |
@@ -147,6 +156,16 @@ src/
   cuid, и артикул (чисто цифровой параметр — всегда артикул, cuid начинается с буквы);
   `search` вида `10001`/`#10001` (4–7 цифр, `src/listings/listing-code.ts`) ищет точно по
   `code` вместо fuzzy по названию — и в витрине, и в `admin/listings`.
+  `slug` — **человекочитаемый URL карточки** `app.egen.uz/l/<slug>`
+  (`monstera-delikatesnaya-60cm-10001`: транслит RU-названия + атрибуты варианта +
+  артикул; `src/listings/listing-slug.ts`), unique, NOT NULL. Генерируется в
+  `ListingsService.create` (артикул берётся из `listings_code_seq` до insert — он входит в
+  slug), при переименовании позиции **не меняется**, правит только админка (`slug` в DTO,
+  `SLUG_PATTERN`: латиница/цифры/дефисы, минимум один дефис; занятый → 409). Дефис
+  различает формы параметра `GET /mobile/listings/:id` (`listingParamWhere`): только
+  цифры — артикул, с дефисом — slug, иначе cuid. Каноничный URL карточки строит клиент по
+  `slug`; старые `/l/<code>` и `/l/<cuid>` работают всегда. Существующие листинги получили
+  slug в миграции `listing_slug` (тот же алгоритм на SQL).
   `sku?` — **код продавца**: необязательный, вводится руками (пустая строка → `null`),
   уникален в пределах продавца (`@@unique([sellerId, sku])`, дубль → 409 через P2002;
   NULL-ы различны, позиции без кода не конфликтуют). Только админка: в мобильный контракт
@@ -859,7 +878,8 @@ passport-сессия, cookie `connect.sid` (`httpOnly`, `sameSite=lax`, `secure
 `FavoritesService` и `CartService` своих include/мапперов не держат — новое поле добавляется
 здесь один раз.
 
-- Ответ **плоский**: артикул `code`, `name`/`unit`/`category { id, code, name }` (категория
+- Ответ **плоский**: артикул `code`, `catalogItemId` (общий id позиции всех вариантов —
+  группа вариантов в JSON-LD и фиде товаров веба), `name`/`unit`/`category { id, code, name }` (категория
   товаров, всегда есть)/`subcategory { id, name } | null`/`country { code, name }`/
   `freeDelivery` каталога лежат рядом с `price`/`oldPrice`/`stock` и атрибутами варианта
   (`seedling`, `potVolumeMl`, `stemCount`, `heightCm` — сырыми, подпись собирает клиент).
@@ -1035,6 +1055,10 @@ Buckets приватные и публичных URL не дают, а ссыл�
 - артикул: `GET /mobile/listings/10001` и `GET /mobile/listings/<cuid>` того же листинга
   отдают одно и то же; `?search=10001` и `?search=%2310001` находят ровно его, `?search=роза`
   ищет по названию как раньше; у существующих листингов после миграции `code` ≥ 10001.
+- slug: новый листинг без `slug` в теле получает `<транслит>-<атрибуты>-<code>`;
+  `GET /mobile/listings/<slug>`, `/<code>` и `/<cuid>` отдают одно и то же, в ответе и в
+  `variants[]` есть `slug`; `PATCH` с занятым slug → 409, с `Abc`/`abc` (без дефиса) → 400;
+  переименование позиции каталога slug не меняет.
 - код продавца (`sku`): листинг с `sku: "R-60"` → 201, второй у того же продавца с `R-60`
   → 409, у другого продавца → 201, две позиции без кода — ок; `sku: ""` сохраняется как
   `null`; `/admin/listings?search=r-6` находит `R-60`; в `/mobile/listings` поля `sku` нет,

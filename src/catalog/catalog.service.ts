@@ -352,8 +352,8 @@ export class CatalogService {
 
   // Используется ListingsService: продавец может продавать только по одобренной
   // позиции — своей либо master. sellerId передаётся напрямую, а не AuthUser.
-  // ⚠️ Возвращает внутренний тип с переводами: вызывающему (ListingsService.create)
-  // нужны только status/sellerId, поля переводов там не читаются.
+  // ⚠️ Возвращает внутренний тип с переводами: ListingsService.create берёт из него
+  // RU-название для slug листинга.
   async assertUsable(
     catalogItemId: string,
     sellerId: string | null,

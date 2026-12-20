@@ -48,6 +48,13 @@ export interface ListingCardResponse extends VariantFields {
   id: string;
   /** Артикул: показывается как «#10001», идёт в короткую ссылку app.egen.uz/l/<code>. */
   code: number;
+  /** Человекочитаемый URL карточки: app.egen.uz/l/<slug> — каноничная ссылка. */
+  slug: string;
+  /**
+   * Позиция каталога, общая для всех вариантов: группа вариантов в JSON-LD карточки веба
+   * (`ProductGroup`) и `item_group_id` в фиде товаров (`app.egen.uz/feed.xml`).
+   */
+  catalogItemId: string;
   name: string;
   /** HTML (tiptap, санитизирован на входе). Нужен и в списке — его показывает лента reels. */
   description: string | null;
@@ -72,6 +79,8 @@ export interface ListingCardResponse extends VariantFields {
 /** Вариант той же позиции у того же продавца — чипы на карточке товара. */
 export interface ListingVariantResponse extends VariantFields {
   id: string;
+  code: number;
+  slug: string;
   price: number;
   oldPrice: number | null;
 }
@@ -96,6 +105,8 @@ export interface CartListingResponse extends ListingCardResponse {
 /** select для соседних вариантов (findOnePublic). */
 export const listingVariantSelect = {
   id: true,
+  code: true,
+  slug: true,
   price: true,
   oldPrice: true,
   promotionId: true,
@@ -109,6 +120,8 @@ export const toListingVariant = (
   l: Prisma.ListingGetPayload<{ select: typeof listingVariantSelect }>,
 ): ListingVariantResponse => ({
   id: l.id,
+  code: l.code,
+  slug: l.slug,
   ...pickVariant(l),
   price: l.price,
   // Инвариант PricingService: oldPrice есть ровно тогда, когда есть акция.
@@ -124,6 +137,8 @@ export function toListingCard(
   return {
     id: l.id,
     code: l.code,
+    slug: l.slug,
+    catalogItemId: l.catalogItemId,
     name: t.name,
     description: t.description,
     unit: t.unit,

@@ -17,6 +17,7 @@ import { PricingService } from '../pricing/pricing.service';
 import { err } from '../i18n/api-error';
 import { DEFAULT_LOCALE } from '../i18n/locale';
 import { ERRORS } from '../i18n/messages';
+import { pickTranslation } from '../i18n/pick';
 import {
   AdminListingResponse,
   AdminListingRow,
@@ -39,7 +40,8 @@ import {
   ListingSort,
   UpdateListingDto,
 } from './dto/listing.dto';
-import { isListingCode, parseListingCode } from './listing-code';
+import { parseListingCode } from './listing-code';
+import { buildListingSlug, listingParamWhere } from './listing-slug';
 
 // Порог word_similarity: 0 = что угодно совпадёт, 1 = точное совпадение.
 // 0.3 ловит опечатки/окончания, не превращая поиск в «покажи всё».
@@ -210,21 +212,20 @@ export class ListingsService {
   }
 
   // Одно активное предложение для витрины мобилки (карточка товара) + все доступные
-  // варианты той же позиции у того же продавца (чипы «другие варианты»). Принимает и
-  // cuid, и артикул: короткие ссылки app.egen.uz/l/<code> открывают ту же карточку.
+  // варианты той же позиции у того же продавца (чипы «другие варианты»). Принимает
+  // slug, артикул и cuid: app.egen.uz/l/<slug>, короткие /l/<code> и старые
+  // /l/<cuid> открывают ту же карточку (каноничный URL клиент строит по slug).
   async findOnePublic(
-    idOrCode: string,
+    param: string,
     locale: Locale,
   ): Promise<ListingDetailResponse> {
     const listing = await this.cache.wrap(
       'listing',
-      { id: idOrCode, locale },
+      { id: param, locale },
       async () => {
         const found = await this.prisma.listing.findFirst({
           where: {
-            ...(isListingCode(idOrCode)
-              ? { code: Number(idOrCode) }
-              : { id: idOrCode }),
+            ...listingParamWhere(param),
             status: ListingStatus.ACTIVE,
             stock: { gt: 0 },
           },
@@ -337,23 +338,33 @@ export class ListingsService {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { sellerId: _, ...data } = dto;
     assertCanSetMarkup(dto, role);
-    await this.catalog.assertUsable(data.catalogItemId, sellerId);
-    await this.assertVariantFree(sellerId, data.catalogItemId, {
+    const item = await this.catalog.assertUsable(data.catalogItemId, sellerId);
+    const variant: VariantFields = {
       seedling: data.seedling ?? false,
       potVolumeMl: data.potVolumeMl ?? null,
       stemCount: data.stemCount ?? null,
       heightCm: data.heightCm ?? null,
-    });
+    };
+    await this.assertVariantFree(sellerId, data.catalogItemId, variant);
     const listing = await this.prisma
       .$transaction(async (tx) => {
         // price NOT NULL, а считает её только PricingService.recalculate — кладём
-        // себестоимость и сразу пересчитываем.
+        // себестоимость и сразу пересчитываем. slug NOT NULL и содержит артикул,
+        // поэтому артикул берём из последовательности заранее, а не после insert.
+        const code = await nextListingCode(tx);
+        const slug =
+          data.slug ??
+          buildListingSlug(
+            pickTranslation(item.translations, DEFAULT_LOCALE).name,
+            variant,
+            code,
+          );
         const created = await tx.listing.create({
-          data: { ...data, price: data.costPrice, sellerId },
+          data: { ...data, code, slug, price: data.costPrice, sellerId },
         });
         return this.reloadPriced(tx, created.id);
       })
-      .catch(rethrowSkuTaken);
+      .catch(rethrowUniqueTaken);
     await this.cache.bump();
     return this.toAdmin(listing, role);
   }
@@ -384,7 +395,7 @@ export class ListingsService {
         await tx.listing.update({ where: { id }, data: dto });
         return this.reloadPriced(tx, id);
       })
-      .catch(rethrowSkuTaken);
+      .catch(rethrowUniqueTaken);
     await this.cache.bump();
     return this.toAdmin(listing, role);
   }
@@ -466,13 +477,25 @@ export class ListingsService {
   }
 }
 
-// Единственный пользовательский unique у листинга — [sellerId, sku] (id и code
-// генерируются), так что P2002 здесь всегда означает занятый код продавца.
-function rethrowSkuTaken(e: unknown): never {
+// Пользовательские unique у листинга — [sellerId, sku] и slug (id и code
+// генерируются). Какой из них занят, говорит meta.target.
+function rethrowUniqueTaken(e: unknown): never {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+    const target = JSON.stringify(e.meta?.target ?? '');
+    if (target.includes('slug')) {
+      throw new ConflictException('Такой slug уже занят другой позицией');
+    }
     throw new ConflictException('У продавца уже есть позиция с таким кодом');
   }
   throw e;
+}
+
+// Следующий артикул из последовательности миграции listing_code — тот же, что
+// дал бы @default(autoincrement()), но известный до insert (он входит в slug).
+async function nextListingCode(tx: Prisma.TransactionClient): Promise<number> {
+  const [row] = await tx.$queryRaw<{ code: number }[]>`
+    SELECT nextval('listings_code_seq')::int AS code`;
+  return row.code;
 }
 
 // Своя наценка — рычаг платформы: продавец её не видит и задать не может, даже себе.

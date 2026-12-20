@@ -13,12 +13,14 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
 import { CursorPaginationDto } from '../../common/dto/pagination.dto';
+import { SLUG_MAX_LENGTH, SLUG_PATTERN } from '../listing-slug';
 
 /**
  * Порядок выдачи витрины. Параметр опционален: без него сортировка остаётся прежней
@@ -53,6 +55,24 @@ export class CreateListingDto {
   @IsString()
   @MaxLength(64)
   sku?: string | null;
+
+  // Человекочитаемый URL карточки. Не прислан (или пустая строка) — при создании
+  // генерируется из названия, варианта и артикула, в PATCH поле не трогается.
+  @ApiPropertyOptional({
+    description:
+      'Slug карточки: латиница, цифры и дефисы, минимум один дефис; пусто — сгенерировать',
+    example: 'monstera-delikatesnaya-60cm-10001',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() || undefined : value,
+  )
+  @IsString()
+  @MaxLength(SLUG_MAX_LENGTH)
+  @Matches(SLUG_PATTERN, {
+    message: 'slug: латиница, цифры и дефисы, минимум один дефис',
+  })
+  slug?: string;
 
   // Розницу (price) руками не задаёт никто — её считает PricingService поверх
   // себестоимости, поэтому в DTO её нет.
