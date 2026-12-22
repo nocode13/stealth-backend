@@ -888,6 +888,8 @@ passport-сессия, cookie `connect.sid` (`httpOnly`, `sameSite=lax`, `secure
 - `media: { id, type, url, posterUrl }[]` — **итоговая** галерея: клиент не знает, фото это
   варианта или каталога. Правило выбора — `resolveMedia` (`src/listings/listing-media.ts`),
   им же пользуется обложка снапшота заказа (`coverUrl`).
+- `seller` деталки — `{ id, name, bannerUrl }`: всё для превью продавца, второй запрос клиенту не
+  нужен. `bannerUrl` скрытого (не `ACTIVE`) продавца — `null`.
 - `promotion` и `seller` — только в деталке (у корзины есть `promotion` и `sellerId` — чекаут
   считает продавцов). HTML-`description` остаётся в карточке: его показывает лента reels,
   которая листает витрину. Деталка несёт `variants` — все доступные варианты той же позиции

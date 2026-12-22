@@ -246,7 +246,14 @@ export class ListingsService {
         return toListingDetail(found, variants.map(toListingVariant), locale);
       },
     );
-    return this.withUrls(listing);
+    return {
+      ...this.withUrls(listing),
+      seller: {
+        ...listing.seller,
+        // ?? null: в кеше ещё могут лежать записи без bannerUrl (до появления поля).
+        bannerUrl: this.storage.getUrlOrNull(listing.seller.bannerUrl ?? null),
+      },
+    };
   }
 
   // Листинги конкретного продавца (админка). sellerId === null — SUPER_ADMIN

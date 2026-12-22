@@ -1,4 +1,4 @@
-import { ListingStatus, Locale, Prisma } from '@prisma/client';
+import { ListingStatus, Locale, Prisma, SellerStatus } from '@prisma/client';
 import { pickTranslation } from '../i18n/pick';
 import { CategoryRef, toCategoryRef } from '../categories/category.response';
 import {
@@ -35,7 +35,9 @@ export const mobileListingInclude = {
     },
   },
   media: readyMedia,
-  seller: { select: { id: true, translations: true } },
+  seller: {
+    select: { id: true, translations: true, bannerUrl: true, status: true },
+  },
   promotion: { include: { translations: true } },
 } satisfies Prisma.ListingInclude;
 
@@ -88,7 +90,11 @@ export interface ListingVariantResponse extends VariantFields {
 /** GET /mobile/listings/:id. */
 export interface ListingDetailResponse extends ListingCardResponse {
   promotion: ListingPromotionResponse | null;
-  seller: { id: string; name: string };
+  /**
+   * Всё, что нужно превью продавца на карточке, — чтобы клиент не ходил за ним вторым
+   * запросом. bannerUrl: null — баннера нет или продавец скрыт (не ACTIVE).
+   */
+  seller: { id: string; name: string; bannerUrl: string | null };
   /** Все доступные варианты, включая текущий, в порядке VARIANT_ORDER_BY. */
   variants: ListingVariantResponse[];
 }
@@ -179,6 +185,8 @@ export function toListingDetail(
     seller: {
       id: l.seller.id,
       name: pickTranslation(l.seller.translations, locale).name,
+      bannerUrl:
+        l.seller.status === SellerStatus.ACTIVE ? l.seller.bannerUrl : null,
     },
     variants,
   };
