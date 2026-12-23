@@ -1,4 +1,4 @@
-import { ListingStatus, Locale, Prisma } from '@prisma/client';
+import { ListingStatus, Locale, Prisma, SellerStatus } from '@prisma/client';
 import { pickTranslation } from '../i18n/pick';
 import { CategoryRef, toCategoryRef } from '../categories/category.response';
 import {
@@ -35,7 +35,9 @@ export const mobileListingInclude = {
     },
   },
   media: readyMedia,
-  seller: { select: { id: true, translations: true } },
+  seller: {
+    select: { id: true, translations: true, bannerUrl: true, status: true },
+  },
   promotion: { include: { translations: true } },
 } satisfies Prisma.ListingInclude;
 
@@ -48,6 +50,13 @@ export interface ListingCardResponse extends VariantFields {
   id: string;
   /** Артикул: показывается как «#10001», идёт в короткую ссылку app.egen.uz/l/<code>. */
   code: number;
+  /** Человекочитаемый URL карточки: app.egen.uz/l/<slug> — каноничная ссылка. */
+  slug: string;
+  /**
+   * Позиция каталога, общая для всех вариантов: группа вариантов в JSON-LD карточки веба
+   * (`ProductGroup`) и `item_group_id` в фиде товаров (`app.egen.uz/feed.xml`).
+   */
+  catalogItemId: string;
   name: string;
   /** HTML (tiptap, санитизирован на входе). Нужен и в списке — его показывает лента reels. */
   description: string | null;
@@ -72,6 +81,8 @@ export interface ListingCardResponse extends VariantFields {
 /** Вариант той же позиции у того же продавца — чипы на карточке товара. */
 export interface ListingVariantResponse extends VariantFields {
   id: string;
+  code: number;
+  slug: string;
   price: number;
   oldPrice: number | null;
 }
@@ -79,7 +90,11 @@ export interface ListingVariantResponse extends VariantFields {
 /** GET /mobile/listings/:id. */
 export interface ListingDetailResponse extends ListingCardResponse {
   promotion: ListingPromotionResponse | null;
-  seller: { id: string; name: string };
+  /**
+   * Всё, что нужно превью продавца на карточке, — чтобы клиент не ходил за ним вторым
+   * запросом. bannerUrl: null — баннера нет или продавец скрыт (не ACTIVE).
+   */
+  seller: { id: string; name: string; bannerUrl: string | null };
   /** Все доступные варианты, включая текущий, в порядке VARIANT_ORDER_BY. */
   variants: ListingVariantResponse[];
 }
@@ -96,6 +111,8 @@ export interface CartListingResponse extends ListingCardResponse {
 /** select для соседних вариантов (findOnePublic). */
 export const listingVariantSelect = {
   id: true,
+  code: true,
+  slug: true,
   price: true,
   oldPrice: true,
   promotionId: true,
@@ -109,6 +126,8 @@ export const toListingVariant = (
   l: Prisma.ListingGetPayload<{ select: typeof listingVariantSelect }>,
 ): ListingVariantResponse => ({
   id: l.id,
+  code: l.code,
+  slug: l.slug,
   ...pickVariant(l),
   price: l.price,
   // Инвариант PricingService: oldPrice есть ровно тогда, когда есть акция.
@@ -124,6 +143,8 @@ export function toListingCard(
   return {
     id: l.id,
     code: l.code,
+    slug: l.slug,
+    catalogItemId: l.catalogItemId,
     name: t.name,
     description: t.description,
     unit: t.unit,
@@ -164,6 +185,8 @@ export function toListingDetail(
     seller: {
       id: l.seller.id,
       name: pickTranslation(l.seller.translations, locale).name,
+      bannerUrl:
+        l.seller.status === SellerStatus.ACTIVE ? l.seller.bannerUrl : null,
     },
     variants,
   };
